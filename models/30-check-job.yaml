@@ -1,0 +1,68 @@
+# Checks, from inside the cluster, that the model share holds every model the
+# worker needs, in the layout it expects. Downloads nothing. Run it after
+# filling or copying the share:
+#
+#   kubectl apply -f 30-check-job.yaml
+#   kubectl -n whisperx logs -f job/model-check
+#
+# It uses the worker image and the same user and mount as the worker, so "OK"
+# here means the worker will find the models. Set `image` to your worker image.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-check
+  namespace: whisperx
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: dockerhub-pull
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: check
+          image: docker.io/aksiio/whisperx-worker:3.7.9-1
+          command: ["python", "-c"]
+          args:
+            - |
+              import os, sys
+              from huggingface_hub import snapshot_download
+              print("uid", os.getuid(), "| /models contains:", sorted(os.listdir("/models")))
+              repos = ["Systran/faster-whisper-large-v3",
+                       "jonatasgrosman/wav2vec2-large-xlsr-53-arabic",
+                       "pyannote/speaker-diarization-3.1",
+                       "pyannote/segmentation-3.0",
+                       "pyannote/wespeaker-voxceleb-resnet34-LM"]
+              bad = 0
+              for r in repos:
+                  try:
+                      p = snapshot_download(r)
+                      broken = [f for d, _, fs in os.walk(p) for f in fs
+                                if not os.path.exists(os.path.join(d, f))]
+                      if broken or not any(fs for _, _, fs in os.walk(p)):
+                          raise RuntimeError(f"broken links or empty folder: {broken[:3]}")
+                      print("OK   ", r, "@", os.path.basename(p))
+                  except Exception as e:
+                      bad += 1
+                      print("FAIL ", r, "-", type(e).__name__, str(e).splitlines()[0])
+              t = os.path.join(os.environ["TORCH_HOME"], "hub/checkpoints",
+                               "wav2vec2_fairseq_base_ls960_asr_ls960.pth")
+              if os.path.exists(t):
+                  print("OK   ", os.path.basename(t))
+              else:
+                  bad += 1
+                  print("FAIL ", t, "- not found")
+              print("expected layout: /models/hf/hub/models--<org>--<name>/ and /models/torch/hub/checkpoints/")
+              sys.exit(1 if bad else 0)
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { memory: 2Gi }
+          volumeMounts:
+            - { name: models, mountPath: /models, readOnly: true }
+      volumes:
+        - name: models
+          persistentVolumeClaim: { claimName: voice-models, readOnly: true }

@@ -15,12 +15,18 @@ machine) that has internet access.
 | PV / PVC | `whisperx-voice-models` / `voice-models` |
 | Mount point in pods | `/models` |
 
+**No Kubernetes on the connected side?** Use the Docker-based procedure in
+[offline/README.md](offline/README.md): download into a local folder, pack it
+with `tar`, unpack it on the air-gapped NFS export.
+
 ## Files
 
 | File | Purpose |
 |---|---|
 | `10-storage.yaml` | Namespace, static NFS PersistentVolume, and the PVC bound to it |
 | `20-download-job.yaml` | Download script (ConfigMap) and the one-off Job that runs it |
+| `30-check-job.yaml` | Verifies from inside the cluster that the share holds every required model |
+| `offline/` | Dockerfile, script and guide for downloading with Docker and transferring by tar |
 
 The PV is static (`storageClassName: ""`, plain `nfs:` source) because the
 share already exists; the CSI provisioner is not involved. Reclaim policy is
@@ -144,7 +150,9 @@ only by the non-root Job does not show them.
 
 ## Moving to a fully air-gapped environment
 
-The download Job cannot run there. Instead:
+The download Job cannot run there. The step-by-step version, including a
+Docker-only download and a troubleshooting table, is in
+[offline/README.md](offline/README.md). In short:
 
 1. Run this step in a connected environment.
 2. Copy the whole share content (`hf/`, `torch/`, `MANIFEST.txt`) to the
